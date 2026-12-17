@@ -171,6 +171,15 @@ add_test(
   COMMAND commitThread "commitThread")
 add_dependencies(tests commitThread)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_executable(atomicMode "tests/AtomicMode.cpp")
+  # Build a mock DRM device without exposing private backend state in the API.
+  target_compile_options(atomicMode PRIVATE -fno-access-control)
+  target_link_libraries(atomicMode PRIVATE PkgConfig::deps aquamarine)
+  add_test(NAME atomicMode COMMAND atomicMode)
+  add_dependencies(tests atomicMode)
+endif()
+
 # Installation
 install(TARGETS aquamarine)
 install(DIRECTORY "include/aquamarine" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})

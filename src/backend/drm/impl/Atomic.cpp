@@ -228,26 +228,32 @@ void Aquamarine::CDRMAtomicRequest::addConnector(Hyprutils::Memory::CSharedPoint
     bool           maxBpcEmitted  = false;
 
     if (enable) {
-        drmModeModeInfo* currentMode = connector->getCurrentMode();
-        bool             modeDiffers = true;
-        if (currentMode) {
-            modeDiffers = memcmp(currentMode, &data.modeInfo, sizeof(drmModeModeInfo)) != 0;
-            free(currentMode);
-        }
-
-        if (modeDiffers)
-            addConnectorModeset(connector, data);
-
-        // Setup HDR
-        if (connector->props.values.max_bpc && connector->maxBpcBounds.at(0) && connector->maxBpcBounds.at(1) && !connector->maxBpcFailed) {
+        const bool setMaxBpc = connector->props.values.max_bpc && connector->maxBpcBounds.at(0) && connector->maxBpcBounds.at(1) && !connector->maxBpcFailed;
+        if (setMaxBpc) {
             // max_bpc should not follow the scanout buffer format, and should instead always follow what we set in monitor specific configs.
             // even when in DS, we should not change the max_bpc to 8, as this will cause a modeset / flicker when going in / out of DS.
             const uint64_t WANTED = STATE.maxBpc ? STATE.maxBpc : connector->maxBpcBounds.at(1);
             newMaxBpc             = std::clamp<uint64_t>(WANTED, connector->maxBpcBounds.at(0), connector->maxBpcBounds.at(1));
+        }
 
+        // Outside modesets, the mode comparison only matters if we might preserve a higher max_bpc.
+        const bool mayKeepHigherBpc =
+            setMaxBpc && (!connector->atomic.propsCached || (connector->atomic.maxBpc > newMaxBpc && connector->atomic.maxBpc <= connector->maxBpcBounds.at(1)));
+        bool modeMatches = false;
+        if (data.modeset || mayKeepHigherBpc) {
+            if (auto* currentMode = connector->getCurrentMode()) {
+                modeMatches = memcmp(currentMode, &data.modeInfo, sizeof(drmModeModeInfo)) == 0;
+                free(currentMode);
+            }
+
+            if (data.modeset && !modeMatches)
+                addConnectorModeset(connector, data);
+        }
+
+        if (setMaxBpc) {
             // max_bpc is only an upper bound, and lowering it forces a full modeset on some drivers (i915).
             // Without a mode change, keep a higher value already in place, e.g. the firmware's on takeover.
-            if (!modeDiffers) {
+            if (modeMatches) {
                 uint64_t current = connector->atomic.maxBpc;
                 if (!connector->atomic.propsCached && !getDRMProp(connector->backend->gpu->fd, connector->id, connector->props.values.max_bpc, &current))
                     current = 0;
