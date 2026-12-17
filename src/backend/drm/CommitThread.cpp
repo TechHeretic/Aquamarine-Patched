@@ -140,8 +140,13 @@ bool Aquamarine::CDRMCommitThread::resumeQueue(uint64_t queueKey) {
         const auto                  PAUSE = m_pausedQueues.find(queueKey);
         if (PAUSE == m_pausedQueues.end())
             return false;
-        if (--PAUSE->second == 0)
-            m_pausedQueues.erase(PAUSE);
+        if (--PAUSE->second != 0)
+            return true;
+
+        m_pausedQueues.erase(PAUSE);
+        // A later enqueue takes the same lock and signals the worker itself.
+        if (m_queue.empty())
+            return true;
     }
 
     m_queueCondition.notify_one();
