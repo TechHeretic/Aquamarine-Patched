@@ -2672,7 +2672,7 @@ bool Aquamarine::CDRMOutput::prepareAsyncCommitData(const COutputState::CSnapsho
     if (STATE.presentationMode == AQ_OUTPUT_PRESENTATION_IMMEDIATE)
         data.flags |= DRM_MODE_PAGE_FLIP_ASYNC;
     if (STATE.committed & COutputState::AQ_OUTPUT_STATE_DAMAGE)
-        data.damage = STATE.damage.copy();
+        data.damage = STATE.damage;
     if (MODE->modeInfo)
         data.modeInfo = *MODE->modeInfo;
     else
@@ -2978,7 +2978,7 @@ bool Aquamarine::CDRMOutput::commitState(bool onlyTest) {
     data.enabled   = STATE.enabled;
     data.committed = COMMITTED;
     if (COMMITTED & COutputState::eOutputStateProperties::AQ_OUTPUT_STATE_DAMAGE)
-        data.damage = STATE.damage.copy();
+        data.damage = STATE.damage;
     if (MODE->modeInfo.has_value())
         data.modeInfo = *MODE->modeInfo;
     else

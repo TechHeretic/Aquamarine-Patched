@@ -10,6 +10,8 @@ static drmModeModeInfo mode      = {.clock = 420000};
 static bool            readable  = true;
 static unsigned        modeReads = 0, bpcReads = 0;
 
+static std::vector<pixman_box32_t> damageRects;
+
 // Keep libdrm's property and blob handling, replacing only the device boundary.
 extern "C" int libseat_open_device(libseat*, const char*, int*) {
     return -1;
@@ -28,6 +30,13 @@ extern "C" int drmIoctl(int, unsigned long request, void* arg) {
             *reinterpret_cast<uint64_t*>(props.prop_values_ptr) = crtc ? 11 : 12;
         }
         props.count_props = 1;
+        return 0;
+    }
+    if (request == DRM_IOCTL_MODE_CREATEPROPBLOB) {
+        auto&       blob  = *static_cast<drm_mode_create_blob*>(arg);
+        const auto* rects = reinterpret_cast<const pixman_box32_t*>(blob.data);
+        damageRects.assign(rects, rects + blob.length / sizeof(*rects));
+        blob.blob_id = 13;
         return 0;
     }
     if (request == DRM_IOCTL_MODE_GETPROPBLOB) {
@@ -129,6 +138,18 @@ int main() {
     EXPECT(!!queued, true);
     EXPECT(modeReads, 0U);
     EXPECT(flip.atomic.maxBpcEmitted, false);
+
+    // Clip the blob while preserving the original region for retries.
+    SDRMConnectorCommitData damaged{.enabled = true, .committed = COutputState::AQ_OUTPUT_STATE_DAMAGE};
+    damaged.outputState.customMode            = makeShared<SOutputMode>();
+    damaged.outputState.customMode->pixelSize = buffer->size;
+    damaged.damage.add(-5, 0, 10, 10).add(1910, 1070, 20, 20);
+    const auto expected = damaged.damage.copy().intersect(Hyprutils::Math::CBox{{}, buffer->size}).getRects();
+    EXPECT(impl.prepareConnector(conn, damaged), true);
+    EXPECT(damageRects.size(), expected.size());
+    if (damageRects.size() == expected.size())
+        EXPECT(std::memcmp(damageRects.data(), expected.data(), expected.size() * sizeof(pixman_box32_t)), 0);
+    EXPECT(damaged.damage.getExtents().x, -5);
 
     conn->atomic.maxBpc = 8;
     check(0, 10, true);
