@@ -2672,7 +2672,7 @@ bool Aquamarine::CDRMOutput::prepareAsyncCommitData(const COutputState::CSnapsho
     if (STATE.presentationMode == AQ_OUTPUT_PRESENTATION_IMMEDIATE)
         data.flags |= DRM_MODE_PAGE_FLIP_ASYNC;
     if (STATE.committed & COutputState::AQ_OUTPUT_STATE_DAMAGE)
-        data.damage = STATE.damage.copy();
+        data.damage = STATE.damage;
     if (MODE->modeInfo)
         data.modeInfo = *MODE->modeInfo;
     else
@@ -2978,7 +2978,7 @@ bool Aquamarine::CDRMOutput::commitState(bool onlyTest) {
     data.enabled   = STATE.enabled;
     data.committed = COMMITTED;
     if (COMMITTED & COutputState::eOutputStateProperties::AQ_OUTPUT_STATE_DAMAGE)
-        data.damage = STATE.damage.copy();
+        data.damage = STATE.damage;
     if (MODE->modeInfo.has_value())
         data.modeInfo = *MODE->modeInfo;
     else
@@ -3373,19 +3373,34 @@ Aquamarine::IOutput::SCommitSubmission Aquamarine::CDRMOutput::commitAsync(const
     if (ATTRS.success && ATTRS.format != STATE.drmFormat)
         return {.error = ENOTSUP};
 
-    if (options.lateCursor && cursorVisible && connector->crtc->cursor)
-        data.committed |= COutputState::AQ_OUTPUT_STATE_CURSOR_POS;
-
     auto* atomicImpl = dynamic_cast<CDRMAtomicImpl*>(backend->impl.get());
     if (!atomicImpl)
         return {.error = ENOTSUP};
+
+    auto asyncData = makeUnique<CDRMAsyncCommitData>(std::move(SNAPSHOT));
+    if (options.lateCursor && cursorVisible && connector->crtc->cursor) {
+        asyncData->cursorMailbox = cursorMailbox;
+        asyncData->cursorPlaneID = connector->crtc->cursor->id;
+        asyncData->cursorXProp   = connector->crtc->cursor->props.values.crtc_x;
+        asyncData->cursorYProp   = connector->crtc->cursor->props.values.crtc_y;
+        asyncData->cursorHotspot = cursorHotspot;
+        asyncData->lateCursor    = asyncData->cursorMailbox && asyncData->cursorPlaneID && asyncData->cursorXProp && asyncData->cursorYProp;
+
+        // Queued commits exclude shape changes. Only omit X/Y if the worker can supply both.
+        if (asyncData->lateCursor)
+            data.committed &= ~COutputState::AQ_OUTPUT_STATE_CURSOR_POS;
+        else
+            data.committed |= COutputState::AQ_OUTPUT_STATE_CURSOR_POS;
+    }
 
     uint32_t atomicFlags   = 0;
     auto     atomicRequest = atomicImpl->prepareAsync(connector, data, atomicFlags);
     if (!atomicRequest)
         return {.error = EINVAL};
 
-    auto asyncData           = makeUnique<CDRMAsyncCommitData>(std::move(SNAPSHOT));
+    if (asyncData->lateCursor)
+        data.committed |= COutputState::AQ_OUTPUT_STATE_CURSOR_POS;
+
     asyncData->output        = self.lock();
     asyncData->connector     = connector;
     asyncData->commitData    = std::move(data);
@@ -3395,19 +3410,10 @@ Aquamarine::IOutput::SCommitSubmission Aquamarine::CDRMOutput::commitAsync(const
     asyncData->flags         = atomicFlags;
     asyncData->flipID        = backend->nextPageFlipID();
     asyncData->tearing       = asyncData->commitData.flags & DRM_MODE_PAGE_FLIP_ASYNC;
-    asyncData->lateCursor    = options.lateCursor;
     asyncData->mgpuFence     = std::move(mgpuFence);
     asyncData->mgpuSwapchain = mgpuAcquired ? mgpu.swapchain : nullptr;
     asyncData->mgpuAcquired  = std::exchange(mgpuAcquired, false);
     asyncData->pinBuffers();
-
-    if (options.lateCursor && cursorVisible && connector->crtc->cursor) {
-        asyncData->cursorMailbox = cursorMailbox;
-        asyncData->cursorPlaneID = connector->crtc->cursor->id;
-        asyncData->cursorXProp   = connector->crtc->cursor->props.values.crtc_x;
-        asyncData->cursorYProp   = connector->crtc->cursor->props.values.crtc_y;
-        asyncData->cursorHotspot = cursorHotspot;
-    }
 
     auto* asyncDataPtr          = asyncData.get();
     auto  request               = makeUnique<SDRMCommitThreadRequest>();
