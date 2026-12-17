@@ -74,7 +74,7 @@ IDRMCommitSubmitter::SResult Aquamarine::CDRMAsyncCommitData::submit(int drmFD, 
     if (!request || !commitID || !flipID)
         return {.submitted = false, .error = EINVAL};
 
-    if (lateCursor && cursorMailbox && cursorPlaneID && cursorXProp && cursorYProp) {
+    if (lateCursor) {
         const auto POSITION = cursorMailbox->load() - cursorHotspot;
         if (!request->addRaw(cursorPlaneID, cursorXProp, sc<uint64_t>(sc<int64_t>(POSITION.x))) ||
             !request->addRaw(cursorPlaneID, cursorYProp, sc<uint64_t>(sc<int64_t>(POSITION.y))))
